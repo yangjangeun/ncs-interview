@@ -1,36 +1,75 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 공면연습
 
-## Getting Started
+공공기관 신입 지원자를 위한 **NCS 역량 모의면접** 웹앱입니다.  
+합격 보장 앱이 아니라, 질문·답변·연습용 피드백을 반복하는 도구입니다.
 
-First, run the development server:
+기능 단위 스펙은 [`FEATURES.md`](./FEATURES.md)를 보세요.
+
+## 포함
+
+- Next.js App Router + TypeScript + Tailwind
+- 서버 전용 LLM 1파일 + zod 검증
+- Supabase 이메일 로그인 / 프로필 RLS
+- LLM 사용량 로그 + 일·월 한도(설정값)
+- 1문항·연속 세션 연습 기록
+- 일/월 LLM 한도 + 세션 턴 상한(설정값)
+- PDF·DOCX·TXT·MD 자료 업로드(비공개 Storage)
+- 자료 기반 토론 → 면접 → 통합 피드백 리포트
+- 정치·경제·AI 등 주제 또는 연구자료 기반 실시간 AI 토론
+- 공공기관 면접 5개 항목 채점·블라인드 점검·수정 답변·꼬리질문
+- **실전 모의면접(메인)**: 면접관 음성 질문, 준비·답변 타이머, 음성 받아쓰기,
+  면접 유형 6종·면접관 3종, 공개 채점 기준표, 모범 답변 듣기, 재도전·점수 추이
+
+## 시작
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd c:\xampp\htdocs\ncs-interview
+cp .env.example .env
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`.env`에 LLM 키 하나와 Supabase 자동 설치용 값을 넣은 뒤:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install
+npm run setup:supabase
+npm run verify:setup
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`setup:supabase`가 프로젝트 생성/연결, 001~010 SQL 적용, URL·공개키
+`.env` 반영까지 처리합니다.
 
-## Learn More
+- 원격: `SUPABASE_ACCESS_TOKEN`, `SUPABASE_ORG_ID`,
+  `SUPABASE_DB_PASSWORD` 사용
+- 기존 원격: 위 값과 `SUPABASE_PROJECT_REF` 사용
+- 로컬: Docker가 있으면 로컬 Supabase를 자동 시작
 
-To learn more about Next.js, take a look at the following resources:
+## 패키지
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| 패키지 | 이유 |
+|--------|------|
+| zod | LLM JSON 검증 |
+| @supabase/supabase-js | Auth·DB |
+| @supabase/ssr | 쿠키 세션 |
+| unpdf | PDF 텍스트 추출 |
+| mammoth | DOCX 텍스트 추출 |
+| supabase (dev) | 프로젝트·DB 마이그레이션 자동화 |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 배포 (GitHub → Vercel 예시)
 
-## Deploy on Vercel
+1. GitHub에 새 저장소 생성 후 `ncs-interview` 푸시  
+2. Vercel에서 Import → Framework: Next.js  
+3. Environment Variables에 `.env.example` 항목 등록  
+4. Supabase Auth URL에 배포 도메인 추가 (Redirect URLs)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+GitHub Secrets에 `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`,
+`SUPABASE_DB_PASSWORD`를 넣으면 main/master의 마이그레이션 변경이 자동 적용됩니다.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+시크릿(`.env`)은 커밋하지 마세요.
+
+## 금지
+
+- 정치 성향 판정
+- 합격 보장 문구
+- 얼굴·표정 분석
+
