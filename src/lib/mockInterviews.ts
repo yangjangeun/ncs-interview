@@ -1,5 +1,5 @@
-import { isSupabaseConfigured } from '@/config/publicEnv';
-import { createClient, getSessionUser } from '@/lib/supabase/server';
+import { resolveActorId, usesMemoryStore } from '@/lib/guest';
+import { createClient } from '@/lib/supabase/server';
 import type {
   Database,
   InterviewAnswerRow,
@@ -9,17 +9,12 @@ import type {
 type SessionInsert = Database['public']['Tables']['interview_sessions']['Insert'];
 type AnswerInsert = Database['public']['Tables']['interview_answers']['Insert'];
 
-export const DEV_USER_ID = 'dev-anonymous';
-
 const SESSION_COLUMNS =
   'id, user_id, source_document_id, organization, target_role, interview_type, interviewer_style, mode, question_plan, planned_count, max_follow_ups, prep_seconds, answer_seconds, status, created_at, updated_at, completed_at';
 const ANSWER_COLUMNS =
   'id, session_id, user_id, sequence, question_index, kind, retry_of, question, answer, duration_seconds, metrics, score_total, scores, rationales, summary, strengths, improvements, blind_risks, revised_answer, model_answer_points, follow_up_question, created_at';
 
-/**
- * Supabase 미설정 개발 환경 전용 메모리 저장소.
- * 서버 재시작 시 사라지며, 설정 후에는 사용하지 않습니다.
- */
+/** 게스트·미설정 환경용 메모리 저장소. 서버 재시작 시 비워질 수 있습니다. */
 type DevStore = {
   sessions: Map<string, InterviewSessionRow>;
   answers: Map<string, InterviewAnswerRow[]>;
@@ -32,13 +27,11 @@ function devStore(): DevStore {
 }
 
 export async function resolveInterviewUserId(): Promise<string | null> {
-  if (!isSupabaseConfigured()) return DEV_USER_ID;
-  const user = await getSessionUser();
-  return user?.id ?? null;
+  return resolveActorId();
 }
 
 export async function createInterviewSession(input: SessionInsert): Promise<string | null> {
-  if (!isSupabaseConfigured()) {
+  if (usesMemoryStore(input.user_id)) {
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     devStore().sessions.set(id, {
@@ -84,9 +77,9 @@ export async function getOwnInterview(id: string): Promise<{
   const userId = await resolveInterviewUserId();
   if (!userId) return null;
 
-  if (!isSupabaseConfigured()) {
+  if (usesMemoryStore(userId)) {
     const session = devStore().sessions.get(id);
-    if (!session) return null;
+    if (!session || session.user_id !== userId) return null;
     return { session, answers: [...(devStore().answers.get(id) ?? [])] };
   }
 
@@ -122,8 +115,9 @@ export async function listOwnInterviewSessions(limit = 20): Promise<InterviewSes
   let sessions: InterviewSessionRow[] = [];
   let answers: Array<Pick<InterviewAnswerRow, 'session_id' | 'kind' | 'score_total'>> = [];
 
-  if (!isSupabaseConfigured()) {
+  if (usesMemoryStore(userId)) {
     sessions = [...devStore().sessions.values()]
+      .filter((session) => session.user_id === userId)
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, limit);
     answers = sessions.flatMap((session) => devStore().answers.get(session.id) ?? []);
@@ -167,7 +161,7 @@ export async function listOwnInterviewSessions(limit = 20): Promise<InterviewSes
 }
 
 export async function insertInterviewAnswer(input: AnswerInsert): Promise<InterviewAnswerRow | null> {
-  if (!isSupabaseConfigured()) {
+  if (usesMemoryStore(input.user_id)) {
     const row: InterviewAnswerRow = {
       ...input,
       id: input.id ?? crypto.randomUUID(),
@@ -201,7 +195,7 @@ export async function touchInterviewSession(
     ? { status: 'completed' as const, updated_at: now, completed_at: now }
     : { updated_at: now };
 
-  if (!isSupabaseConfigured()) {
+  if (usesMemoryStore(session.user_id)) {
     const current = devStore().sessions.get(session.id);
     if (current) devStore().sessions.set(session.id, { ...current, ...patch });
     return;

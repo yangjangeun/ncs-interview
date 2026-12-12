@@ -3,14 +3,18 @@
 import { redirect } from 'next/navigation';
 
 import { usageLimits } from '@/config/limits';
-import { getOwnDiscussion } from '@/lib/discussions';
+import {
+  appendDiscussionTurns,
+  createDiscussionSession,
+  getOwnDiscussion,
+} from '@/lib/discussions';
 import { getOwnDocument } from '@/lib/documents';
+import { resolveActorId } from '@/lib/guest';
 import {
   generateDiscussionOpening,
   generateDiscussionReply,
   type DiscussionReply,
 } from '@/lib/llm';
-import { createClient, getSessionUser } from '@/lib/supabase/server';
 import { getUsageSnapshot, type UsageSnapshot } from '@/lib/usage';
 
 export type StartDiscussionState = { error: string };
@@ -41,8 +45,7 @@ export async function startDiscussion(
   _previous: StartDiscussionState,
   formData: FormData,
 ): Promise<StartDiscussionState> {
-  const user = await getSessionUser();
-  if (!user) return { error: '로그인이 필요합니다.' };
+  const actorId = await resolveActorId();
 
   const category = clip(formData.get('category'), 40) || 'custom';
   const customTopic = clip(formData.get('customTopic'), 400);
@@ -59,48 +62,44 @@ export async function startDiscussion(
 
   try {
     const opening = await generateDiscussionOpening({
-      userId: user.id,
+      userId: actorId,
       category,
       topic,
       sourceText:
         document?.extracted_text.slice(0, usageLimits.documentMaxChars) ?? '',
     });
 
-    const supabase = await createClient();
-    const { data: session, error } = await supabase
-      .from('discussion_sessions')
-      .insert({
-        user_id: user.id,
-        source_document_id: document?.id ?? null,
-        category,
-        topic,
-        max_user_turns: usageLimits.discussionMaxTurns,
-      })
-      .select('id')
-      .single();
-    if (error || !session) {
-      return {
-        error:
-          '토론방을 만들지 못했습니다. 008_live_discussions.sql을 확인해 주세요.',
-      };
+    const sessionId = await createDiscussionSession({
+      sourceDocumentId: document?.id ?? null,
+      category,
+      topic,
+      maxUserTurns: usageLimits.discussionMaxTurns,
+    });
+    if (!sessionId) {
+      return { error: '토론방을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.' };
     }
 
     const content = `${opening.data.opening}\n\n${opening.data.firstQuestion}`;
-    const { error: turnError } = await supabase.from('discussion_turns').insert({
-      session_id: session.id,
-      user_id: user.id,
-      sequence: 1,
-      role: 'assistant',
-      content,
-      question_type: opening.data.questionType,
-    });
-    if (turnError) {
-      console.error('[discussion-opening]', turnError.message);
-    }
+    await appendDiscussionTurns(
+      sessionId,
+      [
+        {
+          session_id: sessionId,
+          user_id: actorId,
+          sequence: 1,
+          role: 'assistant',
+          content,
+          analysis_summary: null,
+          strengths: [],
+          improvements: [],
+          question_type: opening.data.questionType,
+        },
+      ],
+      false,
+    );
 
-    redirect(`/discussion/${session.id}`);
+    redirect(`/discussion/${sessionId}`);
   } catch (error) {
-    // redirect()는 예외로 제어 흐름을 끝내므로 그대로 전달
     if (
       typeof error === 'object' &&
       error !== null &&
@@ -119,8 +118,7 @@ export async function startDiscussion(
 export async function replyDiscussion(
   formData: FormData,
 ): Promise<DiscussionTurnResult> {
-  const user = await getSessionUser();
-  if (!user) return { ok: false, error: '로그인이 필요합니다.' };
+  const actorId = await resolveActorId();
 
   const sessionId = clip(formData.get('sessionId'), 60);
   const answer = clip(formData.get('answer'), 3000);
@@ -139,7 +137,7 @@ export async function replyDiscussion(
     return { ok: false, error: '이 토론의 최대 턴에 도달했습니다.' };
   }
 
-  const usageBefore = await getUsageSnapshot(user.id);
+  const usageBefore = await getUsageSnapshot(actorId);
   if (!usageBefore.allowed) {
     return {
       ok: false,
@@ -161,7 +159,7 @@ export async function replyDiscussion(
 
   try {
     const result = await generateDiscussionReply({
-      userId: user.id,
+      userId: actorId,
       category: discussion.session.category,
       topic: discussion.session.topic,
       sourceText:
@@ -172,50 +170,46 @@ export async function replyDiscussion(
 
     const nextSequence =
       Math.max(0, ...discussion.turns.map((turn) => turn.sequence)) + 1;
-    const completed =
-      userTurnCount + 1 >= discussion.session.max_user_turns;
+    const completed = userTurnCount + 1 >= discussion.session.max_user_turns;
     const assistantContent = `${result.data.response}\n\n${result.data.nextQuestion}`;
-    const supabase = await createClient();
 
-    const { error } = await supabase.from('discussion_turns').insert([
-      {
-        session_id: sessionId,
-        user_id: user.id,
-        sequence: nextSequence,
-        role: 'user',
-        content: answer,
-      },
-      {
-        session_id: sessionId,
-        user_id: user.id,
-        sequence: nextSequence + 1,
-        role: 'assistant',
-        content: assistantContent,
-        analysis_summary: result.data.analysisSummary,
-        strengths: result.data.strengths,
-        improvements: result.data.improvements,
-        question_type: result.data.questionType,
-      },
-    ]);
-    if (error) {
-      console.error('[discussion-save]', error.message);
+    const saved = await appendDiscussionTurns(
+      sessionId,
+      [
+        {
+          session_id: sessionId,
+          user_id: actorId,
+          sequence: nextSequence,
+          role: 'user',
+          content: answer,
+          analysis_summary: null,
+          strengths: [],
+          improvements: [],
+          question_type: null,
+        },
+        {
+          session_id: sessionId,
+          user_id: actorId,
+          sequence: nextSequence + 1,
+          role: 'assistant',
+          content: assistantContent,
+          analysis_summary: result.data.analysisSummary,
+          strengths: result.data.strengths,
+          improvements: result.data.improvements,
+          question_type: result.data.questionType,
+        },
+      ],
+      completed,
+    );
+    if (!saved) {
       return { ok: false, error: '토론 내용을 저장하지 못했습니다.' };
     }
-
-    await supabase
-      .from('discussion_sessions')
-      .update({
-        status: completed ? 'completed' : 'active',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', sessionId)
-      .eq('user_id', user.id);
 
     return {
       ok: true,
       reply: result.data,
       userContent: answer,
-      usage: await getUsageSnapshot(user.id),
+      usage: await getUsageSnapshot(actorId),
       completed,
     };
   } catch (error) {
@@ -225,8 +219,7 @@ export async function replyDiscussion(
         error instanceof Error
           ? error.message
           : '토론 답변을 분석하지 못했습니다.',
-      usage: await getUsageSnapshot(user.id),
+      usage: await getUsageSnapshot(actorId),
     };
   }
 }
-

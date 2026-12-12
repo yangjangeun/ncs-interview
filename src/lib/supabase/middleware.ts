@@ -38,15 +38,8 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
-  const needsAuth =
-    path.startsWith('/interview') ||
-    path.startsWith('/practice') ||
-    path.startsWith('/account') ||
-    path.startsWith('/history') ||
-    path.startsWith('/materials') ||
-    path.startsWith('/debate') ||
-    path.startsWith('/reports') ||
-    path.startsWith('/discussion');
+  // 실전 연습은 회원가입 없이 가능. 계정 설정만 로그인 필요.
+  const needsAuth = path.startsWith('/account');
 
   if (needsAuth && !user) {
     const loginUrl = request.nextUrl.clone();

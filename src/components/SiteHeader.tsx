@@ -19,26 +19,21 @@ export async function SiteHeader() {
         공면연습
       </Link>
 
-      <nav className="flex items-center gap-3 text-sm">
-        {!configured ? (
-          <Link href="/interview" className="font-semibold text-accent hover:text-accent-deep">
-            실전 모의면접
-          </Link>
-        ) : null}
+      <nav className="flex flex-wrap items-center justify-end gap-3 text-sm">
+        <Link href="/interview" className="font-semibold text-accent hover:text-accent-deep">
+          실전 모의면접
+        </Link>
+        <Link href="/materials" className="text-ink-soft hover:text-ink">
+          자료실
+        </Link>
+        <Link href="/practice" className="text-ink-soft hover:text-ink">
+          한 문항 연습
+        </Link>
+        <Link href="/discussion" className="text-ink-soft hover:text-ink">
+          심화 학습
+        </Link>
         {user ? (
           <>
-            <Link href="/interview" className="font-semibold text-accent hover:text-accent-deep">
-              실전 모의면접
-            </Link>
-            <Link href="/materials" className="text-ink-soft hover:text-ink">
-              자료실
-            </Link>
-            <Link href="/practice" className="text-ink-soft hover:text-ink">
-              한 문항 연습
-            </Link>
-            <Link href="/discussion" className="text-ink-soft hover:text-ink">
-              심화 학습 / 논문·자료 토론
-            </Link>
             <Link href="/history" className="text-ink-soft hover:text-ink">
               면접 기록
             </Link>
@@ -54,7 +49,7 @@ export async function SiteHeader() {
               </button>
             </form>
           </>
-        ) : (
+        ) : configured ? (
           <>
             <Link href="/login" className="text-ink-soft hover:text-ink">
               로그인
@@ -66,6 +61,8 @@ export async function SiteHeader() {
               회원가입
             </Link>
           </>
+        ) : (
+          <span className="text-xs text-ink-soft">가입 없이 바로 연습</span>
         )}
       </nav>
     </header>

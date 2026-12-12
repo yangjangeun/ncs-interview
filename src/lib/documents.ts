@@ -3,10 +3,13 @@ import { extractText } from 'unpdf';
 
 import { usageLimits } from '@/config/limits';
 import { isSupabaseConfigured } from '@/config/publicEnv';
+import { resolveActorId, usesMemoryStore } from '@/lib/guest';
+import { guestStore } from '@/lib/guestStore';
 import { createClient } from '@/lib/supabase/server';
 import type {
   DebateTurnRow,
   PracticeTurnRow,
+  SourceDocumentKind,
   SourceDocumentRow,
 } from '@/types/database';
 
@@ -47,12 +50,95 @@ export async function extractDocumentText(file: File): Promise<string> {
   return normalized.slice(0, usageLimits.documentMaxChars);
 }
 
+export async function saveOwnDocument(input: {
+  kind: SourceDocumentKind;
+  title: string;
+  organization: string | null;
+  targetRole: string | null;
+  originalName: string | null;
+  storagePath: string | null;
+  mimeType: string | null;
+  extractedText: string;
+  summary: string | null;
+  interviewQuestion: string | null;
+  debateTopic: string | null;
+  proArguments: string[];
+  conArguments: string[];
+}): Promise<string | null> {
+  const actorId = await resolveActorId();
+  const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const row: SourceDocumentRow = {
+    id,
+    user_id: actorId,
+    kind: input.kind,
+    title: input.title,
+    organization: input.organization,
+    target_role: input.targetRole,
+    original_name: input.originalName,
+    storage_path: input.storagePath,
+    mime_type: input.mimeType,
+    extracted_text: input.extractedText,
+    summary: input.summary,
+    interview_question: input.interviewQuestion,
+    debate_topic: input.debateTopic,
+    pro_arguments: input.proArguments,
+    con_arguments: input.conArguments,
+    created_at: now,
+  };
+
+  if (usesMemoryStore(actorId)) {
+    const store = guestStore();
+    store.documents.set(id, row);
+    const owned = store.documentOwners.get(actorId) ?? [];
+    owned.unshift(id);
+    store.documentOwners.set(actorId, owned.slice(0, 40));
+    return id;
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('source_documents')
+    .insert({
+      user_id: actorId,
+      kind: input.kind,
+      title: input.title,
+      organization: input.organization,
+      target_role: input.targetRole,
+      original_name: input.originalName,
+      storage_path: input.storagePath,
+      mime_type: input.mimeType,
+      extracted_text: input.extractedText,
+      summary: input.summary,
+      interview_question: input.interviewQuestion,
+      debate_topic: input.debateTopic,
+      pro_arguments: input.proArguments,
+      con_arguments: input.conArguments,
+    })
+    .select('id')
+    .single();
+  if (error || !data) {
+    console.error('[material-insert]', error?.message);
+    return null;
+  }
+  return data.id;
+}
+
 export async function listOwnDocuments(): Promise<SourceDocumentRow[]> {
+  const actorId = await resolveActorId();
+  if (usesMemoryStore(actorId)) {
+    const store = guestStore();
+    const ids = store.documentOwners.get(actorId) ?? [];
+    return ids
+      .map((id) => store.documents.get(id))
+      .filter((item): item is SourceDocumentRow => Boolean(item));
+  }
   if (!isSupabaseConfigured()) return [];
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('source_documents')
     .select(DOCUMENT_COLUMNS)
+    .eq('user_id', actorId)
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -63,12 +149,18 @@ export async function listOwnDocuments(): Promise<SourceDocumentRow[]> {
 }
 
 export async function getOwnDocument(id: string): Promise<SourceDocumentRow | null> {
+  const actorId = await resolveActorId();
+  if (usesMemoryStore(actorId)) {
+    const document = guestStore().documents.get(id);
+    return document?.user_id === actorId ? document : null;
+  }
   if (!isSupabaseConfigured()) return null;
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('source_documents')
     .select(DOCUMENT_COLUMNS)
     .eq('id', id)
+    .eq('user_id', actorId)
     .maybeSingle();
 
   if (error) {
@@ -82,10 +174,18 @@ export async function listOwnRelatedDocuments(
   document: SourceDocumentRow,
 ): Promise<SourceDocumentRow[]> {
   if (!document.organization) return [document];
+  const actorId = await resolveActorId();
+  if (usesMemoryStore(actorId)) {
+    const related = (await listOwnDocuments()).filter(
+      (item) => item.organization === document.organization,
+    );
+    return related.length ? related : [document];
+  }
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('source_documents')
     .select(DOCUMENT_COLUMNS)
+    .eq('user_id', actorId)
     .eq('organization', document.organization)
     .order('created_at', { ascending: true })
     .limit(10);
@@ -104,6 +204,15 @@ export async function getMaterialReport(documentId: string): Promise<{
 } | null> {
   const document = await getOwnDocument(documentId);
   if (!document) return null;
+
+  const actorId = await resolveActorId();
+  if (usesMemoryStore(actorId)) {
+    return {
+      document,
+      debates: guestStore().debateTurns.get(documentId) ?? [],
+      interviews: [],
+    };
+  }
 
   const supabase = await createClient();
   const [debatesResult, sessionsResult] = await Promise.all([
@@ -147,4 +256,3 @@ export async function getMaterialReport(documentId: string): Promise<{
     interviews,
   };
 }
-

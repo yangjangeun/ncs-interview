@@ -1,12 +1,13 @@
 'use server';
 
 import { usageLimits } from '@/config/limits';
-import { isSupabaseConfigured } from '@/config/publicEnv';
 import { NCS_COMPETENCIES, pickRandomQuestion } from '@/data/ncsCompetencies';
 import { buildCandidateContext } from '@/lib/applicantContext';
 import { getOwnDocument } from '@/lib/documents';
+import { resolveActorId, usesMemoryStore } from '@/lib/guest';
+import { guestStore } from '@/lib/guestStore';
 import { generateInterviewFeedback, type InterviewFeedback } from '@/lib/llm';
-import { createClient, getSessionUser } from '@/lib/supabase/server';
+import { createClient } from '@/lib/supabase/server';
 import { getUsageSnapshot, type UsageSnapshot } from '@/lib/usage';
 
 export type PracticeResult =
@@ -25,15 +26,7 @@ export type PracticeResult =
   | { ok: false; error: string; usage?: UsageSnapshot };
 
 export async function submitPracticeAnswer(formData: FormData): Promise<PracticeResult> {
-  let userId = 'dev-anonymous';
-
-  if (isSupabaseConfigured()) {
-    const user = await getSessionUser();
-    if (!user) {
-      return { ok: false, error: '로그인이 필요합니다.' };
-    }
-    userId = user.id;
-  }
+  const userId = await resolveActorId();
 
   const usageBefore = await getUsageSnapshot(userId);
   if (!usageBefore.allowed) {
@@ -74,7 +67,48 @@ export async function submitPracticeAnswer(formData: FormData): Promise<Practice
   let question = questionOverride || pickRandomQuestion(competency);
 
   try {
-    if (isSupabaseConfigured() && userId !== 'dev-anonymous') {
+    if (usesMemoryStore(userId)) {
+      const store = guestStore();
+      if (sessionId) {
+        const session = store.practiceSessions.get(sessionId);
+        if (!session || session.user_id !== userId) {
+          return { ok: false, error: '세션을 찾지 못했습니다.', usage: usageBefore };
+        }
+        if (session.status !== 'active') {
+          return { ok: false, error: '이미 끝난 세션입니다.', usage: usageBefore };
+        }
+        const turns = store.practiceTurns.get(sessionId) ?? [];
+        turnIndex = turns.length + 1;
+        if (turnIndex > session.max_turns) {
+          return {
+            ok: false,
+            error: `이 세션은 최대 ${session.max_turns}턴까지입니다.`,
+            usage: usageBefore,
+          };
+        }
+        if (!questionOverride) {
+          const last = turns[turns.length - 1];
+          if (last?.follow_up_question) question = last.follow_up_question;
+        }
+      } else {
+        sessionId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        store.practiceSessions.set(sessionId, {
+          id: sessionId,
+          user_id: userId,
+          competency_id: competency.id,
+          competency_name: competency.name,
+          status: 'active',
+          max_turns: maxTurns,
+          created_at: now,
+          updated_at: now,
+          source_document_id: sourceDocument?.id ?? null,
+        });
+        store.practiceTurns.set(sessionId, []);
+        turnIndex = 1;
+        question = questionOverride || pickRandomQuestion(competency);
+      }
+    } else {
       const supabase = await createClient();
 
       if (sessionId) {
@@ -158,11 +192,11 @@ export async function submitPracticeAnswer(formData: FormData): Promise<Practice
     let turnId: string | null = null;
     const canContinue = turnIndex < maxTurns;
 
-    if (isSupabaseConfigured() && userId !== 'dev-anonymous' && sessionId) {
-      const supabase = await createClient();
-      const { data, error } = await supabase
-        .from('practice_turns')
-        .insert({
+    if (sessionId) {
+      if (usesMemoryStore(userId)) {
+        const store = guestStore();
+        const turn = {
+          id: crypto.randomUUID(),
           user_id: userId,
           competency_id: competency.id,
           competency_name: competency.name,
@@ -173,32 +207,63 @@ export async function submitPracticeAnswer(formData: FormData): Promise<Practice
           feedback_improvements: result.data.improvements,
           follow_up_question: result.data.followUpQuestion,
           model: result.usage.model,
+          created_at: new Date().toISOString(),
           session_id: sessionId,
           turn_index: turnIndex,
           score_total: result.data.score.total,
           score_details: result.data.score,
           blind_risks: result.data.blindRisks,
           revised_answer: result.data.revisedAnswer,
-        })
-        .select('id')
-        .maybeSingle();
-
-      if (error) {
-        console.error('[practice-turn]', error.message);
+        };
+        const turns = store.practiceTurns.get(sessionId) ?? [];
+        turns.push(turn);
+        store.practiceTurns.set(sessionId, turns);
+        turnId = turn.id;
+        const session = store.practiceSessions.get(sessionId);
+        if (session) {
+          store.practiceSessions.set(sessionId, {
+            ...session,
+            status: canContinue ? 'active' : 'completed',
+            updated_at: new Date().toISOString(),
+          });
+        }
       } else {
-        turnId = data?.id ?? null;
-      }
+        const supabase = await createClient();
+        const { data, error } = await supabase
+          .from('practice_turns')
+          .insert({
+            user_id: userId,
+            competency_id: competency.id,
+            competency_name: competency.name,
+            question,
+            answer,
+            feedback_summary: result.data.summary,
+            feedback_strengths: result.data.strengths,
+            feedback_improvements: result.data.improvements,
+            follow_up_question: result.data.followUpQuestion,
+            model: result.usage.model,
+            session_id: sessionId,
+            turn_index: turnIndex,
+            score_total: result.data.score.total,
+            score_details: result.data.score,
+            blind_risks: result.data.blindRisks,
+            revised_answer: result.data.revisedAnswer,
+          })
+          .select('id')
+          .maybeSingle();
 
-      if (!canContinue) {
+        if (error) {
+          console.error('[practice-turn]', error.message);
+        } else {
+          turnId = data?.id ?? null;
+        }
+
         await supabase
           .from('practice_sessions')
-          .update({ status: 'completed', updated_at: new Date().toISOString() })
-          .eq('id', sessionId)
-          .eq('user_id', userId);
-      } else {
-        await supabase
-          .from('practice_sessions')
-          .update({ updated_at: new Date().toISOString() })
+          .update({
+            status: canContinue ? 'active' : 'completed',
+            updated_at: new Date().toISOString(),
+          })
           .eq('id', sessionId)
           .eq('user_id', userId);
       }

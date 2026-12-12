@@ -23,11 +23,11 @@ export default function HomePage() {
             공면연습
           </p>
           <h1 className="mt-5 max-w-2xl text-xl leading-8 text-ink-soft sm:text-2xl sm:leading-9">
-            비싼 면접학원 없이, 실제 면접장처럼 무료로 훈련하세요.
+            회원가입 없이, 비싼 면접학원 없이 바로 실전 연습하세요.
           </h1>
           <p className="mt-4 max-w-xl text-base leading-7 text-ink-soft">
-            면접관이 질문을 읽고 타이머가 흐릅니다. 말로 답하면 꼬리질문이 이어지고, 끝나면
-            공개 채점 기준표에 따른 항목별 점수·근거·추천 답변을 리포트로 받습니다.
+            자소서를 올리고 면접관 질문을 듣고 답하면, 꼬리질문과 공개 채점 기준표 리포트까지
+            이어집니다. 가입은 선택입니다.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link

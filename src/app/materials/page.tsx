@@ -32,8 +32,8 @@ export default async function MaterialsPage() {
           내 자료실
         </h1>
         <p className="mt-2 text-sm leading-6 text-ink-soft">
-          자소서·이력서·공고·기사·법안을 올리면 면접 질문과 토론 논거를 준비합니다.
-          자료는 본인만 볼 수 있습니다.
+          회원가입 없이 자소서·이력서·공고를 올리고 바로 실전 모의면접을 시작할 수 있습니다.
+          게스트 자료는 이 브라우저에만 잠시 보관되며, 로그인하면 DB에 오래 남길 수 있습니다.
         </p>
 
         <div className="mt-8">

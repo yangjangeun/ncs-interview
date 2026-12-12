@@ -6,7 +6,7 @@ import { HeaderFallback } from '@/components/HeaderFallback';
 import { SiteHeader } from '@/components/SiteHeader';
 import { getOwnDiscussion } from '@/lib/discussions';
 import { getOwnDocument } from '@/lib/documents';
-import { getSessionUser } from '@/lib/supabase/server';
+import { resolveActorId } from '@/lib/guest';
 import { getUsageSnapshot } from '@/lib/usage';
 
 import { DiscussionRoom } from './DiscussionRoom';
@@ -22,8 +22,7 @@ export default async function DiscussionRoomPage({
   const discussion = await getOwnDiscussion(id);
   if (!discussion) notFound();
 
-  const user = await getSessionUser();
-  const usage = await getUsageSnapshot(user?.id ?? '');
+  const usage = await getUsageSnapshot(await resolveActorId());
   const document = discussion.session.source_document_id
     ? await getOwnDocument(discussion.session.source_document_id)
     : null;

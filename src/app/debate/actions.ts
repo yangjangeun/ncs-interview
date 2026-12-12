@@ -1,11 +1,13 @@
 'use server';
 
 import { getOwnDocument } from '@/lib/documents';
+import { resolveActorId, usesMemoryStore } from '@/lib/guest';
+import { guestStore } from '@/lib/guestStore';
 import {
   generateDebateFeedback,
   type DebateFeedback,
 } from '@/lib/llm';
-import { createClient, getSessionUser } from '@/lib/supabase/server';
+import { createClient } from '@/lib/supabase/server';
 import { getUsageSnapshot, type UsageSnapshot } from '@/lib/usage';
 
 export type DebateResult =
@@ -19,8 +21,7 @@ export type DebateResult =
 export async function submitDebateArgument(
   formData: FormData,
 ): Promise<DebateResult> {
-  const user = await getSessionUser();
-  if (!user) return { ok: false, error: '로그인이 필요합니다.' };
+  const actorId = await resolveActorId();
 
   const documentId = String(formData.get('documentId') ?? '');
   const stanceValue = String(formData.get('stance') ?? '');
@@ -36,7 +37,7 @@ export async function submitDebateArgument(
     return { ok: false, error: '주장은 2,500자 이하로 입력해 주세요.' };
   }
 
-  const before = await getUsageSnapshot(user.id);
+  const before = await getUsageSnapshot(actorId);
   if (!before.allowed) {
     return {
       ok: false,
@@ -47,34 +48,52 @@ export async function submitDebateArgument(
 
   try {
     const result = await generateDebateFeedback({
-      userId: user.id,
+      userId: actorId,
       topic: document.debate_topic,
       stance,
       argument,
       sourceText: document.extracted_text,
     });
 
-    const supabase = await createClient();
-    const { error } = await supabase.from('debate_turns').insert({
-      user_id: user.id,
-      source_document_id: document.id,
-      topic: document.debate_topic,
-      stance,
-      argument,
-      feedback_summary: result.data.summary,
-      strengths: result.data.strengths,
-      improvements: result.data.improvements,
-      counter_argument: result.data.counterArgument,
-    });
-    if (error) console.error('[debate-turn]', error.message);
+    if (usesMemoryStore(actorId)) {
+      const list = guestStore().debateTurns.get(document.id) ?? [];
+      list.push({
+        id: crypto.randomUUID(),
+        user_id: actorId,
+        source_document_id: document.id,
+        topic: document.debate_topic,
+        stance,
+        argument,
+        feedback_summary: result.data.summary,
+        strengths: result.data.strengths,
+        improvements: result.data.improvements,
+        counter_argument: result.data.counterArgument,
+        created_at: new Date().toISOString(),
+      });
+      guestStore().debateTurns.set(document.id, list);
+    } else {
+      const supabase = await createClient();
+      const { error } = await supabase.from('debate_turns').insert({
+        user_id: actorId,
+        source_document_id: document.id,
+        topic: document.debate_topic,
+        stance,
+        argument,
+        feedback_summary: result.data.summary,
+        strengths: result.data.strengths,
+        improvements: result.data.improvements,
+        counter_argument: result.data.counterArgument,
+      });
+      if (error) console.error('[debate-turn]', error.message);
+    }
 
     return {
       ok: true,
       feedback: result.data,
-      usage: await getUsageSnapshot(user.id),
+      usage: await getUsageSnapshot(actorId),
     };
   } catch (error) {
-    const usage = await getUsageSnapshot(user.id);
+    const usage = await getUsageSnapshot(actorId);
     return {
       ok: false,
       error:

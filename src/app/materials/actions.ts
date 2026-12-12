@@ -3,8 +3,13 @@
 import { redirect } from 'next/navigation';
 
 import { usageLimits } from '@/config/limits';
+import { isSupabaseConfigured } from '@/config/publicEnv';
+import {
+  extractDocumentText,
+  saveOwnDocument,
+} from '@/lib/documents';
+import { resolveActorId, usesMemoryStore } from '@/lib/guest';
 import { analyzeSourceDocument } from '@/lib/llm';
-import { extractDocumentText } from '@/lib/documents';
 import { createClient, getSessionUser } from '@/lib/supabase/server';
 import type { SourceDocumentKind } from '@/types/database';
 
@@ -27,8 +32,8 @@ export async function uploadMaterial(
   _previous: MaterialFormState,
   formData: FormData,
 ): Promise<MaterialFormState> {
+  const actorId = await resolveActorId();
   const user = await getSessionUser();
-  if (!user) return { error: '로그인이 필요합니다.' };
 
   const kindValue = clean(formData.get('kind'), 30) as SourceDocumentKind;
   const kind = ALLOWED_KINDS.includes(kindValue) ? kindValue : 'other';
@@ -57,21 +62,21 @@ export async function uploadMaterial(
       originalName = file.name.slice(0, 180);
       mimeType = file.type || 'application/octet-stream';
 
-      const extension = file.name.split('.').pop()?.toLowerCase() || 'bin';
-      storagePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
-      const supabase = await createClient();
-      const { error: storageError } = await supabase.storage
-        .from('source-documents')
-        .upload(storagePath, file, {
-          contentType: mimeType,
-          upsert: false,
-        });
-      if (storageError) {
-        console.error('[material-storage]', storageError.message);
-        return {
-          error:
-            '원본 파일을 저장하지 못했습니다. 006_source_documents.sql 실행 여부를 확인해 주세요.',
-        };
+      // 로그인 + Storage가 있을 때만 원본 파일을 보관합니다. 게스트는 텍스트만 저장합니다.
+      if (user && isSupabaseConfigured() && !usesMemoryStore(actorId)) {
+        const extension = file.name.split('.').pop()?.toLowerCase() || 'bin';
+        storagePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
+        const supabase = await createClient();
+        const { error: storageError } = await supabase.storage
+          .from('source-documents')
+          .upload(storagePath, file, {
+            contentType: mimeType,
+            upsert: false,
+          });
+        if (storageError) {
+          console.error('[material-storage]', storageError.message);
+          storagePath = null;
+        }
       }
     }
 
@@ -83,7 +88,7 @@ export async function uploadMaterial(
       null;
     try {
       const result = await analyzeSourceDocument({
-        userId: user.id,
+        userId: actorId,
         kind,
         title,
         organization,
@@ -98,40 +103,26 @@ export async function uploadMaterial(
       );
     }
 
-    const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('source_documents')
-      .insert({
-        user_id: user.id,
-        kind,
-        title,
-        organization: organization || null,
-        target_role: targetRole || null,
-        original_name: originalName,
-        storage_path: storagePath,
-        mime_type: mimeType,
-        extracted_text: extractedText,
-        summary: analysis?.summary ?? null,
-        interview_question: analysis?.interviewQuestion ?? null,
-        debate_topic: analysis?.debateTopic ?? null,
-        pro_arguments: analysis?.proArguments ?? [],
-        con_arguments: analysis?.conArguments ?? [],
-      })
-      .select('id')
-      .single();
+    const id = await saveOwnDocument({
+      kind,
+      title,
+      organization: organization || null,
+      targetRole: targetRole || null,
+      originalName,
+      storagePath,
+      mimeType,
+      extractedText,
+      summary: analysis?.summary ?? null,
+      interviewQuestion: analysis?.interviewQuestion ?? null,
+      debateTopic: analysis?.debateTopic ?? null,
+      proArguments: analysis?.proArguments ?? [],
+      conArguments: analysis?.conArguments ?? [],
+    });
 
-    if (error || !data) {
-      console.error('[material-insert]', error?.message);
-      if (storagePath) {
-        await supabase.storage.from('source-documents').remove([storagePath]);
-      }
-      return {
-        error:
-          '자료를 저장하지 못했습니다. 006_source_documents.sql을 실행했는지 확인해 주세요.',
-      };
+    if (!id) {
+      return { error: '자료를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.' };
     }
-
-    savedId = data.id;
+    savedId = id;
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : '자료 처리에 실패했습니다.',
@@ -140,4 +131,3 @@ export async function uploadMaterial(
 
   redirect(`/materials/${savedId}`);
 }
-

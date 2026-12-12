@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { HeaderFallback } from '@/components/HeaderFallback';
 import { SiteHeader } from '@/components/SiteHeader';
 import { getOwnDocument } from '@/lib/documents';
-import { getSessionUser } from '@/lib/supabase/server';
+import { resolveActorId } from '@/lib/guest';
 import { getUsageSnapshot } from '@/lib/usage';
 
 import { DebateForm } from './DebateForm';
@@ -20,8 +20,7 @@ export default async function DebatePage({
   const document = id ? await getOwnDocument(id) : null;
   if (!document?.debate_topic) notFound();
 
-  const user = await getSessionUser();
-  const usage = await getUsageSnapshot(user?.id ?? '');
+  const usage = await getUsageSnapshot(await resolveActorId());
 
   return (
     <div className="min-h-full bg-paper text-ink">

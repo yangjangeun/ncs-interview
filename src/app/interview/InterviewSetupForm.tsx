@@ -87,7 +87,7 @@ export function InterviewSetupForm({
           onChange={(event) => onDocumentChange(event.target.value)}
           className="mt-2 w-full border border-line bg-paper px-3 py-2 text-sm font-normal"
         >
-          <option value="">자료 없이 (프로필 정보 기준)</option>
+          <option value="">아래에서 붙여넣거나, 자료 없이 시작</option>
           {documents.map((document) => (
             <option key={document.id} value={document.id}>
               {document.title} · {document.kind}
@@ -96,9 +96,20 @@ export function InterviewSetupForm({
           ))}
         </select>
         <span className="mt-1 block text-xs font-normal text-ink-soft">
-          같은 기관으로 올린 자소서·공고·기관 자료를 함께 읽고 질문을 만듭니다. 자료는
-          <Link href="/materials" className="mx-1 text-accent underline">자료실</Link>에서 올립니다.
+          회원가입 없이 바로 가능합니다. 자세한 자료는
+          <Link href="/materials" className="mx-1 text-accent underline">자료실</Link>에서도 올릴 수 있습니다.
         </span>
+      </label>
+
+      <label className="block text-sm font-semibold">
+        자소서·경험 바로 붙여넣기 (선택)
+        <textarea
+          name="pastedResume"
+          rows={5}
+          maxLength={12000}
+          className="mt-2 w-full border border-line bg-paper px-3 py-3 text-sm font-normal leading-6"
+          placeholder="자기소개서나 주요 경험을 붙여 넣으면 그 내용 기준으로 질문이 만들어집니다."
+        />
       </label>
 
       <fieldset>

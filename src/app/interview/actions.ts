@@ -11,7 +11,7 @@ import {
 } from '@/data/interviewModes';
 import { rubricPromptBlock } from '@/data/interviewRubric';
 import { buildCandidateContext } from '@/lib/applicantContext';
-import { getOwnDocument } from '@/lib/documents';
+import { getOwnDocument, saveOwnDocument } from '@/lib/documents';
 import { computeAnswerMetrics, detectBlindFlags, RECOMMENDED_CPM } from '@/lib/interviewMetrics';
 import { evaluateMockAnswer, generateInterviewPlan } from '@/lib/llm';
 import {
@@ -55,9 +55,27 @@ export async function startInterview(
   formData: FormData,
 ): Promise<StartInterviewState> {
   const userId = await resolveInterviewUserId();
-  if (!userId) return { error: '로그인이 필요합니다.' };
+  if (!userId) return { error: '세션을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.' };
 
-  const documentId = clip(formData.get('documentId'), 60) || null;
+  let documentId = clip(formData.get('documentId'), 60) || null;
+  const pastedResume = clip(formData.get('pastedResume'), 12_000);
+  if (!documentId && pastedResume) {
+    documentId = await saveOwnDocument({
+      kind: 'cover_letter',
+      title: '면접용 자소서·경험 메모',
+      organization: clip(formData.get('organization'), 80) || null,
+      targetRole: clip(formData.get('targetRole'), 80) || null,
+      originalName: null,
+      storagePath: null,
+      mimeType: 'text/plain',
+      extractedText: pastedResume,
+      summary: null,
+      interviewQuestion: null,
+      debateTopic: null,
+      proArguments: [],
+      conArguments: [],
+    });
+  }
   const document = documentId ? await getOwnDocument(documentId) : null;
   const organization = clip(formData.get('organization'), 80) || document?.organization || '';
   const targetRole = clip(formData.get('targetRole'), 80) || document?.target_role || '';
@@ -128,7 +146,7 @@ export async function startInterview(
 
 export async function submitInterviewAnswer(formData: FormData): Promise<InterviewAnswerResult> {
   const userId = await resolveInterviewUserId();
-  if (!userId) return { ok: false, error: '로그인이 필요합니다.' };
+  if (!userId) return { ok: false, error: '세션을 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요.' };
 
   const sessionId = clip(formData.get('sessionId'), 60);
   const answerText = clip(formData.get('answer'), 3000);
